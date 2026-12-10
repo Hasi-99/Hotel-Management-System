@@ -1,0 +1,47 @@
+import rateLimit from 'express-rate-limit';
+import { env } from '../config/env';
+import { AppError } from '../utils/AppError';
+
+interface LimiterOptions {
+  windowMinutes: number;
+  max: number;
+  message: string;
+  countSuccessful?: boolean;
+}
+
+// Builds a limiter that answers with our normal error format (so the frontend
+// handles a 429 exactly like any other API error).
+function createLimiter({ windowMinutes, max, message, countSuccessful = true }: LimiterOptions) {
+  return rateLimit({
+    windowMs: windowMinutes * 60 * 1000,
+    limit: max,
+    standardHeaders: 'draft-7', // sends RateLimit-* headers so clients know when to retry
+    legacyHeaders: false,
+    skipSuccessfulRequests: !countSuccessful,
+    skip: () => env.NODE_ENV === 'test', // automated tests would hit the limits instantly
+    handler: (_req, _res, next) => next(new AppError(429, message, 'TOO_MANY_REQUESTS')),
+  });
+}
+
+// Login: only FAILED attempts count, so a real user logging in normally is never blocked,
+// but someone guessing passwords is stopped after 10 wrong tries per 15 minutes (per IP).
+export const loginLimiter = createLimiter({
+  windowMinutes: 15,
+  max: 10,
+  countSuccessful: false,
+  message: 'Too many failed login attempts. Please try again in 15 minutes',
+});
+
+// Register: stops bots from mass-creating accounts.
+export const registerLimiter = createLimiter({
+  windowMinutes: 60,
+  max: 10,
+  message: 'Too many accounts created from this IP. Please try again later',
+});
+
+// Refresh: generous, because a normal app calls it every ~15 minutes.
+export const refreshLimiter = createLimiter({
+  windowMinutes: 15,
+  max: 60,
+  message: 'Too many requests. Please slow down',
+});
