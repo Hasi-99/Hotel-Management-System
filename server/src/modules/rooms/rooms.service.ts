@@ -1,6 +1,14 @@
+import type { Role } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { AppError } from '../../utils/AppError';
-import type { CreateRoomInput, ListRoomsQuery, UpdateRoomInput } from './rooms.schemas';
+import type {
+  ChangeStatusInput,
+  CreateRoomInput,
+  HistoryQuery,
+  ListRoomsQuery,
+  UpdateRoomInput,
+} from './rooms.schemas';
+import { nextStatuses, rolesAllowedFor } from './rooms.status.rules';
 
 // Every room response carries a small summary of its room type (id, name, capacity).
 const withRoomType = {
@@ -75,4 +83,59 @@ export async function deleteRoom(id: string) {
   }
 
   await prisma.room.delete({ where: { id } }); // its status history is deleted with it (cascade)
+}
+
+// ───────────── Status changes (Step R3) ─────────────
+
+// actor = the logged-in staff member, taken from their token (never from the request body).
+export async function changeRoomStatus(
+  actor: { id: string; role: Role },
+  roomId: string,
+  input: ChangeStatusInput,
+) {
+  const room = await findOrThrow(roomId);
+  const from = room.status;
+  const to = input.status;
+
+  if (from === to) throw AppError.conflict(`Room ${room.number} is already ${to}`);
+
+  const allowedRoles = rolesAllowedFor(from, to);
+  if (!allowedRoles) {
+    throw AppError.conflict(
+      `A room cannot change from ${from} to ${to}. From ${from} it can only become: ${nextStatuses(from).join(', ')}`,
+    );
+  }
+  if (!allowedRoles.includes(actor.role)) {
+    throw AppError.forbidden(`Your role (${actor.role}) cannot change a room from ${from} to ${to}`);
+  }
+
+  return prisma.$transaction(async (tx) => {
+    // "Change it only if it is STILL in the status we just read." If a colleague changed
+    // the room a split second ago, count is 0 and we stop instead of overwriting their change.
+    const { count } = await tx.room.updateMany({
+      where: { id: roomId, status: from },
+      data: { status: to },
+    });
+    if (count !== 1) {
+      throw AppError.conflict('This room was just changed by someone else. Reload it and try again');
+    }
+
+    // The status change and its history entry are saved together or not at all.
+    await tx.roomStatusLog.create({
+      data: { roomId, fromStatus: from, toStatus: to, changedById: actor.id, note: input.note },
+    });
+
+    return tx.room.findUniqueOrThrow({ where: { id: roomId }, include: withRoomType });
+  });
+}
+
+export async function getRoomHistory(roomId: string, { limit }: HistoryQuery) {
+  await findOrThrow(roomId);
+
+  return prisma.roomStatusLog.findMany({
+    where: { roomId },
+    orderBy: { createdAt: 'desc' }, // newest first
+    take: limit,
+    include: { changedBy: { select: { id: true, firstName: true, lastName: true, role: true } } },
+  });
 }

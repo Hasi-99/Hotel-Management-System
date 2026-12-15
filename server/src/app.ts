@@ -9,6 +9,7 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { authRouter } from './modules/auth/auth.routes';
 import { roomTypesRouter } from './modules/room-types/roomTypes.routes';
 import { roomsRouter } from './modules/rooms/rooms.routes';
+import { usersRouter } from './modules/users/users.routes';
 
 export const app = express();
 
@@ -38,6 +39,7 @@ app.get('/api/health', async (_req, res) => {
 app.use('/api/auth', authRouter);
 app.use('/api/room-types', roomTypesRouter);
 app.use('/api/rooms', roomsRouter);
+app.use('/api/users', usersRouter);
 
 // These must be LAST: Express runs middleware in the order you register it.
 app.use(notFoundHandler);

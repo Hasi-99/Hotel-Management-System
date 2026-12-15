@@ -50,3 +50,28 @@ export const listRoomsQuerySchema = z.object({
 export type CreateRoomInput = z.infer<typeof createRoomSchema>;
 export type UpdateRoomInput = z.infer<typeof updateRoomSchema>;
 export type ListRoomsQuery = z.infer<typeof listRoomsQuerySchema>;
+
+// ───────────── Status changes (Step R3) ─────────────
+
+export const changeStatusSchema = z
+  .object({
+    status: z.enum(RoomStatus),
+    note: z
+      .string()
+      .trim()
+      .max(500, 'Note is too long')
+      .transform((v) => (v === '' ? undefined : v))
+      .optional(),
+  })
+  // Taking a room out of service always needs a reason, so the next person knows what is wrong.
+  .refine((d) => d.status !== 'MAINTENANCE' || (d.note !== undefined && d.note.length >= 3), {
+    path: ['note'],
+    message: 'A note (at least 3 characters) is required when setting MAINTENANCE',
+  });
+
+export const historyQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+
+export type ChangeStatusInput = z.infer<typeof changeStatusSchema>;
+export type HistoryQuery = z.infer<typeof historyQuerySchema>;
