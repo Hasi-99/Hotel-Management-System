@@ -7,7 +7,8 @@ import { env } from './config/env';
 import { prisma } from './lib/prisma';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { authRouter } from './modules/auth/auth.routes';
-import { requireAuth, requireRole } from './middleware/auth';
+import { roomTypesRouter } from './modules/room-types/roomTypes.routes';
+import { roomsRouter } from './modules/rooms/rooms.routes';
 
 export const app = express();
 
@@ -35,12 +36,9 @@ app.get('/api/health', async (_req, res) => {
 });
 
 app.use('/api/auth', authRouter);
+app.use('/api/room-types', roomTypesRouter);
+app.use('/api/rooms', roomsRouter);
 
-app.use('/api/auth', authRouter);
-
-
-// These must be LAST ...
-app.use(notFoundHandler);
-app.use(errorHandler);
+// These must be LAST: Express runs middleware in the order you register it.
 app.use(notFoundHandler);
 app.use(errorHandler);

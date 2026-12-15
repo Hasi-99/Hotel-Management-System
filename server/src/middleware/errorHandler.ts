@@ -34,6 +34,11 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
       statusCode = 409;
       code = 'CONFLICT';
       message = 'A record with this value already exists';
+    } else if (err.code === 'P2003') {
+      // Foreign-key violation, e.g. deleting something another record still points to.
+      statusCode = 409;
+      code = 'CONFLICT';
+      message = 'This record is still in use by other records';
     } else if (err.code === 'P2025') {
       statusCode = 404;
       code = 'NOT_FOUND';
