@@ -11,6 +11,20 @@ const envSchema = z.object({
   JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
   ACCESS_TOKEN_TTL_MINUTES: z.coerce.number().int().positive().default(15),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(7),
+
+  // The hotel's local timezone (IANA name). "Today", promo expiry days and booking
+  // dates are all worked out in this zone, not in the server's or the guest's.
+  HOTEL_TIMEZONE: z
+    .string()
+    .default('Asia/Colombo')
+    .refine((tz) => {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'HOTEL_TIMEZONE must be a valid IANA timezone, e.g. Asia/Colombo'),
 });
 
 const parsed = envSchema.safeParse(process.env);
