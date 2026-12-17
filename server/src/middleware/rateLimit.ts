@@ -1,4 +1,4 @@
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import { env } from '../config/env';
 import { AppError } from '../utils/AppError';
 
@@ -44,4 +44,19 @@ export const refreshLimiter = createLimiter({
   windowMinutes: 15,
   max: 60,
   message: 'Too many requests. Please slow down',
+});
+
+// Public price quotes: generous for a real guest comparing dates, but too slow
+// for somebody trying thousands of promo codes.
+export const quoteLimiter = createLimiter({
+  windowMinutes: 1,
+  max: 20,
+  message: 'Too many price checks. Please wait a minute and try again',
+});
+
+// Availability searches: a guest may try several date ranges in a row, but a script can't hammer it.
+export const availabilityLimiter = createLimiter({
+  windowMinutes: 1,
+  max: 30,
+  message: 'Too many searches. Please wait a minute and try again',
 });
