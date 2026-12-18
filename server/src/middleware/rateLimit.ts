@@ -1,3 +1,4 @@
+import type { Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { env } from '../config/env';
 import { AppError } from '../utils/AppError';
@@ -7,17 +8,20 @@ interface LimiterOptions {
   max: number;
   message: string;
   countSuccessful?: boolean;
+  // By default requests are counted per IP address. Pass this to count per something else (e.g. per user).
+  keyGenerator?: (req: Request) => string;
 }
 
 // Builds a limiter that answers with our normal error format (so the frontend
 // handles a 429 exactly like any other API error).
-function createLimiter({ windowMinutes, max, message, countSuccessful = true }: LimiterOptions) {
+function createLimiter({ windowMinutes, max, message, countSuccessful = true, keyGenerator }: LimiterOptions) {
   return rateLimit({
     windowMs: windowMinutes * 60 * 1000,
     limit: max,
     standardHeaders: 'draft-7', // sends RateLimit-* headers so clients know when to retry
     legacyHeaders: false,
     skipSuccessfulRequests: !countSuccessful,
+    ...(keyGenerator ? { keyGenerator } : {}),
     skip: () => env.NODE_ENV === 'test', // automated tests would hit the limits instantly
     handler: (_req, _res, next) => next(new AppError(429, message, 'TOO_MANY_REQUESTS')),
   });
@@ -59,4 +63,13 @@ export const availabilityLimiter = createLimiter({
   windowMinutes: 1,
   max: 30,
   message: 'Too many searches. Please wait a minute and try again',
+});
+
+// Creating bookings: counted PER LOGGED-IN USER (not per IP), because every receptionist at the
+// front desk shares one office IP address and must not block each other.
+export const bookingLimiter = createLimiter({
+  windowMinutes: 60,
+  max: 30,
+  message: 'Too many booking attempts. Please try again later',
+  keyGenerator: (req) => req.user?.id ?? 'anonymous',
 });

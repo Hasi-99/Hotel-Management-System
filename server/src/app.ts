@@ -8,6 +8,7 @@ import { prisma } from './lib/prisma';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { authRouter } from './modules/auth/auth.routes';
 import { availabilityRouter } from './modules/availability/availability.routes';
+import { bookingsRouter } from './modules/bookings/bookings.routes';
 import { pricingRouter } from './modules/pricing/pricing.routes';
 import { roomTypesRouter } from './modules/room-types/roomTypes.routes';
 import { roomsRouter } from './modules/rooms/rooms.routes';
@@ -47,6 +48,7 @@ app.use('/api/seasonal-rates', seasonalRatesRouter);
 app.use('/api/promo-codes', promoCodesRouter);
 app.use('/api/pricing', pricingRouter);
 app.use('/api/availability', availabilityRouter);
+app.use('/api/bookings', bookingsRouter);
 app.use('/api/users', usersRouter);
 
 // These must be LAST: Express runs middleware in the order you register it.
