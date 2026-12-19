@@ -54,3 +54,29 @@ export const listBookingsQuerySchema = z
 export type CreateBookingInput = z.infer<typeof createBookingSchema>;
 export type ListMyBookingsQuery = z.infer<typeof listMyBookingsQuerySchema>;
 export type ListBookingsQuery = z.infer<typeof listBookingsQuerySchema>;
+
+// ───────────── Lifecycle actions (Step B2) ─────────────
+
+// Body of confirm / cancel / check-in / check-out / no-show. Everything is optional, and a request
+// with no body at all is fine (that is what "default({})" is for).
+export const actionBodySchema = z
+  .object({
+    note: z
+      .string()
+      .trim()
+      .max(500, 'Note is too long')
+      .transform((v) => (v === '' ? undefined : v))
+      .optional(),
+  })
+  .default({});
+
+// Without a roomId the server picks another free room of the same type.
+export const reassignRoomSchema = z.object({ roomId: z.uuid('Invalid room id').optional() }).default({});
+
+export const historyQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+
+export type ActionBody = z.infer<typeof actionBodySchema>;
+export type ReassignRoomInput = z.infer<typeof reassignRoomSchema>;
+export type HistoryQuery = z.infer<typeof historyQuerySchema>;

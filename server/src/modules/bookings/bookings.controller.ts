@@ -1,7 +1,16 @@
 import type { Request, Response } from 'express';
 import { idParamSchema } from '../room-types/roomTypes.schemas';
-import { listBookingsQuerySchema, listMyBookingsQuerySchema } from './bookings.schemas';
-import { createBooking, getBooking, listBookings, listMyBookings } from './bookings.service';
+import type { BookingStatus } from '@prisma/client';
+import { historyQuerySchema, listBookingsQuerySchema, listMyBookingsQuerySchema } from './bookings.schemas';
+import {
+  changeBookingStatus,
+  createBooking,
+  getBooking,
+  getBookingHistory,
+  listBookings,
+  listMyBookings,
+  reassignRoom,
+} from './bookings.service';
 
 // requireAuth guarantees req.user exists on every route in this module.
 
@@ -26,4 +35,34 @@ export async function getOne(req: Request, res: Response) {
   const { id } = idParamSchema.parse(req.params);
   const booking = await getBooking(req.user!, id);
   res.json({ success: true, data: { booking } });
+}
+
+// ───────────── Lifecycle (Step B2) ─────────────
+
+// confirm / cancel / check-in / check-out / no-show all work the same way: change to a given status.
+function statusAction(to: BookingStatus) {
+  return async (req: Request, res: Response) => {
+    const { id } = idParamSchema.parse(req.params);
+    const booking = await changeBookingStatus(req.user!, id, to, req.body.note);
+    res.json({ success: true, data: { booking } });
+  };
+}
+
+export const confirm = statusAction('CONFIRMED');
+export const cancel = statusAction('CANCELLED');
+export const checkIn = statusAction('CHECKED_IN');
+export const checkOut = statusAction('CHECKED_OUT');
+export const noShow = statusAction('NO_SHOW');
+
+export async function reassign(req: Request, res: Response) {
+  const { id } = idParamSchema.parse(req.params);
+  const booking = await reassignRoom(req.user!, id, req.body.roomId);
+  res.json({ success: true, data: { booking } });
+}
+
+export async function history(req: Request, res: Response) {
+  const { id } = idParamSchema.parse(req.params);
+  const query = historyQuerySchema.parse(req.query);
+  const history = await getBookingHistory(id, query);
+  res.json({ success: true, data: { history } });
 }

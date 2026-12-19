@@ -1,12 +1,14 @@
-import type { Prisma, Role } from '@prisma/client';
+import type { BookingStatus, Prisma, Role } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { AppError } from '../../utils/AppError';
 import { dateOnlyToDate, dateToDateOnly, todayInHotel } from '../../utils/dates';
 import { formatCents } from '../../utils/money';
 import { findAvailableRooms } from '../availability/availability.service';
 import { nightsBetween, validateStay } from '../pricing/pricing.calculator';
+import { rolesAllowedFor } from '../rooms/rooms.status.rules';
 import { PROMO_NOT_VALID } from '../pricing/pricing.promo';
 import { buildPriceSnapshot, priceStay } from '../pricing/pricing.service';
+import { assertCanTransition } from './bookings.lifecycle';
 import {
   assertGuestsFit,
   generateReference,
@@ -14,7 +16,7 @@ import {
   isReferenceCollision,
   resolveGuestId,
 } from './bookings.rules';
-import type { CreateBookingInput, ListBookingsQuery, ListMyBookingsQuery } from './bookings.schemas';
+import type { CreateBookingInput, HistoryQuery, ListBookingsQuery, ListMyBookingsQuery } from './bookings.schemas';
 
 export interface Actor {
   id: string;
@@ -22,7 +24,7 @@ export interface Actor {
 }
 
 const bookingInclude = {
-  room: { select: { id: true, number: true, floor: true, roomType: { select: { id: true, name: true } } } },
+  room: { select: { id: true, number: true, floor: true, status: true, roomType: { select: { id: true, name: true } } } },
   guest: { select: { id: true, firstName: true, lastName: true, email: true, phone: true } },
   promoCode: { select: { code: true } },
 } as const;
@@ -202,4 +204,157 @@ export async function getBooking(actor: Actor, id: string) {
     throw AppError.notFound('Booking not found');
   }
   return toBookingDto(booking, actor.role === 'GUEST' ? 'guest' : 'staff');
+}
+
+// ───────────── Lifecycle (Step B2) ─────────────
+
+// Why a room is not ready for a guest to move in, in words the front desk can act on.
+function roomNotReadyMessage(number: string, status: string): string {
+  switch (status) {
+    case 'DIRTY':
+      return `Room ${number} is DIRTY: it has to be cleaned and marked AVAILABLE before the guest checks in`;
+    case 'MAINTENANCE':
+      return `Room ${number} is out of service (MAINTENANCE). Move this booking to another room first (reassign-room)`;
+    case 'OCCUPIED':
+      return `Room ${number} is still OCCUPIED: the previous guest has not checked out yet`;
+    default:
+      return `Room ${number} is ${status} and cannot take a guest right now`;
+  }
+}
+
+// One function for every step of a booking's life: confirm, cancel, check-in, check-out, no-show.
+// The rules (what, who, when) live in bookings.lifecycle.ts. This does the work around them.
+export async function changeBookingStatus(
+  actor: Actor,
+  id: string,
+  to: BookingStatus,
+  note: string | undefined,
+  now: Date = new Date(),
+) {
+  const booking = await prisma.booking.findUnique({ where: { id }, include: bookingInclude });
+  // Same answer for "does not exist" and "belongs to another guest" (see getBooking).
+  if (!booking || (actor.role === 'GUEST' && booking.guestId !== actor.id)) throw AppError.notFound('Booking not found');
+
+  const from = booking.status;
+  assertCanTransition({
+    from,
+    to,
+    role: actor.role,
+    today: todayInHotel(now),
+    checkIn: dateToDateOnly(booking.checkIn),
+    checkOut: dateToDateOnly(booking.checkOut),
+  });
+
+  const room = booking.room;
+  if (to === 'CHECKED_IN') {
+    // The same room rules as the manual status endpoint: only an AVAILABLE room can become OCCUPIED.
+    const roles = rolesAllowedFor(room.status, 'OCCUPIED');
+    if (!roles || !roles.includes(actor.role)) throw AppError.conflict(roomNotReadyMessage(room.number, room.status));
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    // "Change it only if it is STILL in the status we just read": if a colleague changed this
+    // booking a split second ago, count is 0 and we stop instead of overwriting their change.
+    const { count } = await tx.booking.updateMany({
+      where: { id, status: from },
+      data: {
+        status: to,
+        ...(to === 'CHECKED_IN' ? { actualCheckInAt: now } : {}),
+        ...(to === 'CHECKED_OUT' ? { actualCheckOutAt: now } : {}),
+      },
+    });
+    if (count !== 1) throw AppError.conflict('This booking was just changed by someone else. Reload it and try again');
+
+    await tx.bookingStatusLog.create({ data: { bookingId: id, fromStatus: from, toStatus: to, changedById: actor.id, note } });
+
+    if (to === 'CANCELLED' && booking.promoCodeId) {
+      // A cancelled booking gives its promo use back, so limited codes are not used up by cancellations.
+      await tx.promoCode.updateMany({ where: { id: booking.promoCodeId, usedCount: { gt: 0 } }, data: { usedCount: { decrement: 1 } } });
+    }
+
+    if (to === 'CHECKED_IN') {
+      const moved = await tx.room.updateMany({ where: { id: room.id, status: 'AVAILABLE' }, data: { status: 'OCCUPIED' } });
+      if (moved.count !== 1) throw AppError.conflict(`Room ${room.number} just changed state and is not ready any more. Check it and try again`);
+      await tx.roomStatusLog.create({
+        data: { roomId: room.id, fromStatus: 'AVAILABLE', toStatus: 'OCCUPIED', changedById: actor.id, note: `Check-in ${booking.reference}` },
+      });
+    }
+
+    if (to === 'CHECKED_OUT') {
+      // The room becomes DIRTY for housekeeping. If somebody already changed the room by hand, leave it alone.
+      const moved = await tx.room.updateMany({ where: { id: room.id, status: 'OCCUPIED' }, data: { status: 'DIRTY' } });
+      if (moved.count === 1) {
+        await tx.roomStatusLog.create({
+          data: { roomId: room.id, fromStatus: 'OCCUPIED', toStatus: 'DIRTY', changedById: actor.id, note: `Check-out ${booking.reference}` },
+        });
+      }
+    }
+
+    return tx.booking.findUniqueOrThrow({ where: { id }, include: bookingInclude });
+  });
+
+  return toBookingDto(updated, actor.role === 'GUEST' ? 'guest' : 'staff');
+}
+
+// Move a booking to another room of the SAME room type (the price does not change).
+// Used when the assigned room turns out to be unusable (maintenance, not cleaned, a leak...).
+export async function reassignRoom(actor: Actor, id: string, roomId: string | undefined) {
+  const booking = await prisma.booking.findUnique({ where: { id }, include: bookingInclude });
+  if (!booking) throw AppError.notFound('Booking not found');
+
+  if (booking.status !== 'PENDING' && booking.status !== 'CONFIRMED') {
+    throw AppError.conflict(`The room can only be changed before check-in (this booking is ${booking.status})`);
+  }
+
+  const checkIn = dateToDateOnly(booking.checkIn);
+  const checkOut = dateToDateOnly(booking.checkOut);
+  const from = booking.status;
+
+  try {
+    const updated = await prisma.$transaction(async (tx) => {
+      // Free rooms of this type for these dates. The booking's current room is not in the list,
+      // because this booking itself is what blocks it.
+      const free = await findAvailableRooms({ checkIn, checkOut, roomTypeIds: [booking.room.roomType.id] }, tx);
+      const target = roomId ? free.find((r) => r.id === roomId) : free[0];
+
+      if (!target) {
+        throw AppError.conflict(
+          roomId
+            ? 'That room is not available for these dates, or it is a different room type'
+            : 'No other room of this type is available for these dates',
+        );
+      }
+
+      const { count } = await tx.booking.updateMany({ where: { id, status: from }, data: { roomId: target.id } });
+      if (count !== 1) throw AppError.conflict('This booking was just changed by someone else. Reload it and try again');
+
+      await tx.bookingStatusLog.create({
+        data: {
+          bookingId: id,
+          fromStatus: from,
+          toStatus: from, // the status stays the same: this entry records a room move
+          changedById: actor.id,
+          note: `Room changed from ${booking.room.number} to ${target.number}`,
+        },
+      });
+      return tx.booking.findUniqueOrThrow({ where: { id }, include: bookingInclude });
+    });
+    return toBookingDto(updated, 'staff');
+  } catch (err) {
+    // Another booking took that room at the very same moment (database constraint).
+    if (isExclusionViolation(err)) throw AppError.conflict('That room was just booked by someone else. Please try again');
+    throw err;
+  }
+}
+
+export async function getBookingHistory(id: string, { limit }: HistoryQuery) {
+  const exists = await prisma.booking.findUnique({ where: { id }, select: { id: true } });
+  if (!exists) throw AppError.notFound('Booking not found');
+
+  return prisma.bookingStatusLog.findMany({
+    where: { bookingId: id },
+    orderBy: { createdAt: 'desc' }, // newest first
+    take: limit,
+    include: { changedBy: { select: { id: true, firstName: true, lastName: true, role: true } } },
+  });
 }

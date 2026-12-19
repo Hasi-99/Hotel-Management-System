@@ -61,6 +61,7 @@ model User {
   refreshTokens RefreshToken[]
   bookings      Booking[]
   roomLogs      RoomStatusLog[]
+  bookingLogs   BookingStatusLog[]
 }
 
 model RefreshToken {
@@ -130,6 +131,23 @@ model RoomStatusLog {
   @@index([roomId, createdAt])
 }
 
+// Every change to a booking (confirm, cancel, check-in, check-out, no-show, room change).
+// changedById is empty when the system itself made the change (e.g. a payment confirming a booking).
+model BookingStatusLog {
+  id          String        @id @default(uuid())
+  bookingId   String
+  fromStatus  BookingStatus
+  toStatus    BookingStatus
+  changedById String?
+  note        String?
+  createdAt   DateTime      @default(now())
+
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  changedBy User?   @relation(fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([bookingId, createdAt])
+}
+
 // ───────────── Pricing ─────────────
 
 model SeasonalRate {
@@ -192,6 +210,7 @@ model Booking {
   promoCode PromoCode? @relation(fields: [promoCodeId], references: [id], onDelete: SetNull)
   payments  Payment[]
   invoice   Invoice?
+  logs      BookingStatusLog[]
 
   @@index([roomId, checkIn, checkOut])
   @@index([guestId])

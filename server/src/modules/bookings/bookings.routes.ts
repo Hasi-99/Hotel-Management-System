@@ -2,8 +2,20 @@ import { Router } from 'express';
 import { requireAuth, requireRole } from '../../middleware/auth';
 import { bookingLimiter } from '../../middleware/rateLimit';
 import { validateBody } from '../../middleware/validate';
-import { create, getOne, list, mine } from './bookings.controller';
-import { createBookingSchema } from './bookings.schemas';
+import { actionBodySchema, createBookingSchema, reassignRoomSchema } from './bookings.schemas';
+import {
+  cancel,
+  checkIn,
+  checkOut,
+  confirm,
+  create,
+  getOne,
+  history,
+  list,
+  mine,
+  noShow,
+  reassign,
+} from './bookings.controller';
 
 export const bookingsRouter = Router();
 
@@ -20,3 +32,13 @@ bookingsRouter.post('/', bookers, bookingLimiter, validateBody(createBookingSche
 bookingsRouter.get('/mine', bookers, mine);
 bookingsRouter.get('/', frontDesk, list);
 bookingsRouter.get('/:id', bookers, getOne);
+
+// Lifecycle. WHO may do each step and WHEN is decided by the rules in bookings.lifecycle.ts;
+// the roles here only keep people out of endpoints that are never theirs.
+bookingsRouter.post('/:id/confirm', frontDesk, validateBody(actionBodySchema), confirm);
+bookingsRouter.post('/:id/cancel', bookers, validateBody(actionBodySchema), cancel); // guests: their own bookings only
+bookingsRouter.post('/:id/check-in', frontDesk, validateBody(actionBodySchema), checkIn);
+bookingsRouter.post('/:id/check-out', frontDesk, validateBody(actionBodySchema), checkOut);
+bookingsRouter.post('/:id/no-show', frontDesk, validateBody(actionBodySchema), noShow);
+bookingsRouter.post('/:id/reassign-room', frontDesk, validateBody(reassignRoomSchema), reassign);
+bookingsRouter.get('/:id/history', frontDesk, history);
