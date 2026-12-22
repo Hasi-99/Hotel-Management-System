@@ -2,7 +2,9 @@ import type { BookingStatus, Prisma, Role } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { AppError } from '../../utils/AppError';
 import { dateOnlyToDate, dateToDateOnly, todayInHotel } from '../../utils/dates';
-import { formatCents } from '../../utils/money';
+import { decimalToCents, formatCents } from '../../utils/money';
+import { toPaymentSummaryDto } from '../payments/payments.dto';
+import { summarize } from '../payments/payments.rules';
 import { findAvailableRooms } from '../availability/availability.service';
 import { nightsBetween, validateStay } from '../pricing/pricing.calculator';
 import { rolesAllowedFor } from '../rooms/rooms.status.rules';
@@ -27,6 +29,7 @@ const bookingInclude = {
   room: { select: { id: true, number: true, floor: true, status: true, roomType: { select: { id: true, name: true } } } },
   guest: { select: { id: true, firstName: true, lastName: true, email: true, phone: true } },
   promoCode: { select: { code: true } },
+  payments: { select: { type: true, status: true, amount: true } }, // for the payment summary only
 } as const;
 
 type BookingRow = Prisma.BookingGetPayload<{ include: typeof bookingInclude }>;
@@ -52,6 +55,12 @@ export function toBookingDto(b: BookingRow, view: 'staff' | 'guest') {
     discountAmount: b.discountAmount.toFixed(2),
     totalAmount: b.totalAmount.toFixed(2),
     promoCode: b.promoCode?.code ?? null,
+    payment: toPaymentSummaryDto(
+      summarize(
+        decimalToCents(b.totalAmount),
+        b.payments.map((p) => ({ type: p.type, status: p.status, amountCents: decimalToCents(p.amount) })),
+      ),
+    ),
     priceBreakdown: b.priceBreakdown,
     actualCheckInAt: b.actualCheckInAt,
     actualCheckOutAt: b.actualCheckOutAt,

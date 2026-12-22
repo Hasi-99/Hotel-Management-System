@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { requireAuth, requireRole } from '../../middleware/auth';
 import { bookingLimiter } from '../../middleware/rateLimit';
 import { validateBody } from '../../middleware/validate';
+import { listForBooking, record } from '../payments/payments.controller';
+import { recordPaymentSchema } from '../payments/payments.schemas';
 import { actionBodySchema, createBookingSchema, reassignRoomSchema } from './bookings.schemas';
 import {
   cancel,
@@ -42,3 +44,7 @@ bookingsRouter.post('/:id/check-out', frontDesk, validateBody(actionBodySchema),
 bookingsRouter.post('/:id/no-show', frontDesk, validateBody(actionBodySchema), noShow);
 bookingsRouter.post('/:id/reassign-room', frontDesk, validateBody(reassignRoomSchema), reassign);
 bookingsRouter.get('/:id/history', frontDesk, history);
+
+// Payments of a booking: staff record money received; the guest can read their own receipts.
+bookingsRouter.get('/:id/payments', bookers, listForBooking);
+bookingsRouter.post('/:id/payments', frontDesk, validateBody(recordPaymentSchema), record);

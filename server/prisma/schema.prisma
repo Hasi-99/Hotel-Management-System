@@ -39,6 +39,18 @@ enum PaymentStatus {
   REFUNDED
 }
 
+enum PaymentType {
+  PAYMENT
+  REFUND
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  BANK_TRANSFER
+  ONLINE
+}
+
 enum DiscountType {
   PERCENTAGE
   FIXED
@@ -62,6 +74,7 @@ model User {
   bookings      Booking[]
   roomLogs      RoomStatusLog[]
   bookingLogs   BookingStatusLog[]
+  payments      Payment[]          @relation("PaymentRecordedBy")
 }
 
 model RefreshToken {
@@ -217,19 +230,35 @@ model Booking {
   @@index([status])
 }
 
+// One row per movement of money. A payment is a PAYMENT row, a refund is a REFUND row that points
+// at the payment it gives back (refundOfId). Rows are never edited or deleted: the balance of a
+// booking is worked out from them. provider/providerRef make it provider-neutral: MANUAL rows are
+// recorded by staff at the desk; an online gateway (e.g. Stripe) would fill providerRef with its id.
 model Payment {
-  id                    String        @id @default(uuid())
-  bookingId             String
-  stripePaymentIntentId String        @unique
-  amount                Decimal       @db.Decimal(10, 2)
-  currency              String        @default("usd")
-  status                PaymentStatus @default(PENDING)
-  createdAt             DateTime      @default(now())
-  updatedAt             DateTime      @updatedAt
+  id           String        @id @default(uuid())
+  bookingId    String
+  type         PaymentType   @default(PAYMENT)
+  method       PaymentMethod
+  provider     String        @default("MANUAL")
+  providerRef  String?
+  amount       Decimal       @db.Decimal(10, 2)
+  currency     String
+  status       PaymentStatus @default(PENDING)
+  reference    String?
+  note         String?
+  recordedById String?
+  refundOfId   String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
 
-  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  booking    Booking   @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  recordedBy User?     @relation("PaymentRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+  refundOf   Payment?  @relation("PaymentRefunds", fields: [refundOfId], references: [id], onDelete: Restrict)
+  refunds    Payment[] @relation("PaymentRefunds")
 
+  @@unique([provider, providerRef])
   @@index([bookingId])
+  @@index([refundOfId])
 }
 
 model Invoice {

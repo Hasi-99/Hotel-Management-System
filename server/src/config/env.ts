@@ -12,6 +12,16 @@ const envSchema = z.object({
   ACCESS_TOKEN_TTL_MINUTES: z.coerce.number().int().positive().default(15),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(7),
 
+  // Money. All prices and payments are in this one currency (ISO code, e.g. LKR, USD).
+  HOTEL_CURRENCY: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{3}$/, 'HOTEL_CURRENCY must be a 3-letter currency code, e.g. LKR')
+    .default('LKR'),
+  // How much of the total must be paid before a booking is confirmed automatically (0 to 100).
+  DEPOSIT_PERCENT: z.coerce.number().int().min(0).max(100).default(30),
+
   // The hotel's local timezone (IANA name). "Today", promo expiry days and booking
   // dates are all worked out in this zone, not in the server's or the guest's.
   HOTEL_TIMEZONE: z
