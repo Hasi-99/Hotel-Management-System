@@ -1,7 +1,8 @@
 import type { Request, Response } from 'express';
 import { idParamSchema } from '../room-types/roomTypes.schemas';
 import type { BookingStatus } from '@prisma/client';
-import { historyQuerySchema, listBookingsQuerySchema, listMyBookingsQuerySchema } from './bookings.schemas';
+import { env } from '../../config/env';
+import { expireHoldsQuerySchema, historyQuerySchema, listBookingsQuerySchema, listMyBookingsQuerySchema } from './bookings.schemas';
 import {
   changeBookingStatus,
   createBooking,
@@ -11,6 +12,8 @@ import {
   listMyBookings,
   reassignRoom,
 } from './bookings.service';
+import { expireStaleHolds } from './bookings.holds';
+import { resolveOlderThanMinutes } from './bookings.holds.rules';
 
 // requireAuth guarantees req.user exists on every route in this module.
 
@@ -65,4 +68,16 @@ export async function history(req: Request, res: Response) {
   const query = historyQuerySchema.parse(req.query);
   const history = await getBookingHistory(id, query);
   res.json({ success: true, data: { history } });
+}
+
+// Runs the hold-expiry job right now (the same code the background job runs every minute).
+export async function expireHolds(req: Request, res: Response) {
+  const { olderThanMinutes } = expireHoldsQuerySchema.parse(req.query);
+  const minutes = resolveOlderThanMinutes({
+    requested: olderThanMinutes,
+    configured: env.BOOKING_HOLD_MINUTES,
+    isProduction: env.NODE_ENV === 'production',
+  });
+  const result = await expireStaleHolds({ olderThanMinutes: minutes });
+  res.json({ success: true, data: { ...result, count: result.expired.length } });
 }

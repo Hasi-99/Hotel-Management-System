@@ -3,13 +3,15 @@ import { prisma } from '../../lib/prisma';
 import { AppError } from '../../utils/AppError';
 import { dateOnlyToDate, dateToDateOnly, todayInHotel } from '../../utils/dates';
 import { decimalToCents, formatCents } from '../../utils/money';
+import { env } from '../../config/env';
 import { toPaymentSummaryDto } from '../payments/payments.dto';
-import { summarize } from '../payments/payments.rules';
+import { MONEY_MOVED_STATUSES, summarize } from '../payments/payments.rules';
 import { findAvailableRooms } from '../availability/availability.service';
 import { nightsBetween, validateStay } from '../pricing/pricing.calculator';
 import { rolesAllowedFor } from '../rooms/rooms.status.rules';
 import { PROMO_NOT_VALID } from '../pricing/pricing.promo';
 import { buildPriceSnapshot, priceStay } from '../pricing/pricing.service';
+import { holdExpiresAt } from './bookings.holds.rules';
 import { assertCanTransition } from './bookings.lifecycle';
 import {
   assertGuestsFit,
@@ -61,6 +63,14 @@ export function toBookingDto(b: BookingRow, view: 'staff' | 'guest') {
         b.payments.map((p) => ({ type: p.type, status: p.status, amountCents: decimalToCents(p.amount) })),
       ),
     ),
+    // Until when the room is held for an UNPAID pending booking (null = no deadline). Show it as "pay before ...".
+    holdExpiresAt:
+      holdExpiresAt({
+        status: b.status,
+        createdAt: b.createdAt,
+        holdMinutes: env.BOOKING_HOLD_MINUTES,
+        hasMoneyPaid: b.payments.some((p) => MONEY_MOVED_STATUSES.includes(p.status)),
+      })?.toISOString() ?? null,
     priceBreakdown: b.priceBreakdown,
     actualCheckInAt: b.actualCheckInAt,
     actualCheckOutAt: b.actualCheckOutAt,

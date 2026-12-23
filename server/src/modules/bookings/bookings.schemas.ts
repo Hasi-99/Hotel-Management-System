@@ -80,3 +80,8 @@ export const historyQuerySchema = z.object({
 export type ActionBody = z.infer<typeof actionBodySchema>;
 export type ReassignRoomInput = z.infer<typeof reassignRoomSchema>;
 export type HistoryQuery = z.infer<typeof historyQuerySchema>;
+
+export const expireHoldsQuerySchema = z.object({
+  // Only honoured outside production (see resolveOlderThanMinutes).
+  olderThanMinutes: z.coerce.number().int('Must be a whole number').min(0).max(525_600).optional(),
+});

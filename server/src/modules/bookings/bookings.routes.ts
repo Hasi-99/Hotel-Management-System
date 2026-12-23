@@ -11,6 +11,7 @@ import {
   checkOut,
   confirm,
   create,
+  expireHolds,
   getOne,
   history,
   list,
@@ -29,6 +30,9 @@ const bookers = requireRole('GUEST', 'RECEPTIONIST', 'ADMIN');
 const frontDesk = requireRole('RECEPTIONIST', 'ADMIN');
 
 bookingsRouter.post('/', bookers, bookingLimiter, validateBody(createBookingSchema), create);
+
+// Admin: run the hold expiry now (the background job does the same every minute).
+bookingsRouter.post('/expire-holds', requireRole('ADMIN'), expireHolds);
 
 // "/mine" must come BEFORE "/:id", otherwise Express would treat the word "mine" as an id.
 bookingsRouter.get('/mine', bookers, mine);

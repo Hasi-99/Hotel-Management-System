@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { env } from '../../config/env';
+import { lockBooking } from '../../lib/dbLocks';
 import { prisma } from '../../lib/prisma';
 import { AppError } from '../../utils/AppError';
 import { dateToDateOnly, todayInHotel } from '../../utils/dates';
@@ -29,13 +30,6 @@ const ledgerSelect = { type: true, status: true, amount: true } as const;
 
 const toLedger = (rows: { type: 'PAYMENT' | 'REFUND'; status: LedgerRow['status']; amount: { toFixed(n: number): string } }[]): LedgerRow[] =>
   rows.map((r) => ({ type: r.type, status: r.status, amountCents: decimalToCents(r.amount) }));
-
-// Everything that changes the money of ONE booking first locks that booking's row, so two staff
-// members recording payments at the same moment run one after the other instead of both reading
-// the same balance and together paying more than is owed.
-async function lockBooking(tx: Tx, bookingId: string) {
-  await tx.$queryRaw`SELECT "id" FROM "Booking" WHERE "id" = ${bookingId} FOR UPDATE`;
-}
 
 // Money received at the desk.
 export async function recordPayment(actor: Actor, bookingId: string, input: RecordPaymentInput, now: Date = new Date()) {

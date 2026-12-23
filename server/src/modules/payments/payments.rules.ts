@@ -10,6 +10,9 @@ export interface LedgerRow {
   amountCents: number;
 }
 
+// Payment rows whose money really moved (PENDING / FAILED online attempts never count).
+export const MONEY_MOVED_STATUSES: PaymentStatus[] = ['SUCCEEDED', 'REFUNDED'];
+
 export type PaymentState = 'UNPAID' | 'PARTIALLY_PAID' | 'PAID' | 'REFUNDED';
 
 export interface PaymentSummary {
@@ -26,7 +29,7 @@ export function summarize(totalCents: number, rows: LedgerRow[]): PaymentSummary
   let paidCents = 0;
   let refundedCents = 0;
   for (const row of rows) {
-    if (row.status !== 'SUCCEEDED' && row.status !== 'REFUNDED') continue;
+    if (!MONEY_MOVED_STATUSES.includes(row.status)) continue;
     if (row.type === 'PAYMENT') paidCents += row.amountCents;
     else refundedCents += row.amountCents;
   }

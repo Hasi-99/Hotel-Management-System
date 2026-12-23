@@ -22,6 +22,10 @@ const envSchema = z.object({
   // How much of the total must be paid before a booking is confirmed automatically (0 to 100).
   DEPOSIT_PERCENT: z.coerce.number().int().min(0).max(100).default(30),
 
+  // How long an UNPAID pending booking holds its room before it is cancelled automatically.
+  // 0 switches the automatic expiry off.
+  BOOKING_HOLD_MINUTES: z.coerce.number().int().min(0).max(43_200).default(1440),
+
   // The hotel's local timezone (IANA name). "Today", promo expiry days and booking
   // dates are all worked out in this zone, not in the server's or the guest's.
   HOTEL_TIMEZONE: z
